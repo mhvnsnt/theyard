@@ -1,0 +1,50 @@
+# CircleCI backup config — mirrors the repo's GitHub Actions no-deletion-guard
+# AND its npm test script (not run by any GitHub workflow today — this
+# CircleCI job is new coverage mirroring package.json "test").
+# CircleCI is a PARALLEL BACKUP, not automatic failover: it runs the same
+# checks as a second system. It does NOT take over when GitHub Actions dies;
+# nothing here is wired to fail over automatically.
+#
+# The GitHub guard is still the authority on the approved-deletion label:
+# if a PR deletes files and carries the approved-deletion label, the GitHub
+# workflow passes it. This CircleCI guard job cannot read PR labels without
+# a GitHub token, so it fails on any deletion; treat a red CircleCI guard
+# check on a label-approved PR as informational, not blocking.
+version: 2.1
+
+jobs:
+  no-deletion-guard:
+    docker:
+      - image: cimg/base:stable
+    steps:
+      - checkout
+      - run:
+          name: Fail if this branch deletes files vs the default branch
+          command: |
+            set -eu
+            git fetch --no-tags --depth=100 origin main 2>/dev/null || git fetch --no-tags --depth=100 origin master 2>/dev/null || true
+            BASE="$(git merge-base HEAD origin/main 2>/dev/null || git merge-base HEAD origin/master 2>/dev/null || echo HEAD)"
+            D="$(git diff --diff-filter=D --name-only "$BASE"...HEAD || true)"
+            if [ -z "$D" ]; then echo "No deletions."; exit 0; fi
+            echo "Deleted files:"
+            echo "$D"
+            echo "If this deletion is approved, the GitHub no-deletion-guard workflow honours the approved-deletion PR label; this CircleCI check is informational in that case."
+            exit 1
+
+  node-test:
+    docker:
+      - image: cimg/node:current
+    steps:
+      - checkout
+      - run:
+          name: Install and test
+          command: |
+            npm ci || npm install
+            npm test
+
+workflows:
+  version: 2
+  guard-and-test:
+    jobs:
+      - no-deletion-guard
+      - node-test
